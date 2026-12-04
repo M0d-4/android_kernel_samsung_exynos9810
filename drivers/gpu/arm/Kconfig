@@ -27,7 +27,8 @@ choice
 	default MALI_BIFROST_R19P0_Q if ANDROID_VERSION = "100000"
 	default MALI_BIFROST_R26P0 if ANDROID_VERSION = "110000"
 	default MALI_BIFROST_R32P1 if ANDROID_VERSION = "120000"
-	default MALI_BIFROST_R38P1 if ANDROID_VERSION >= "130000"
+	default MALI_BIFROST_R38P1 if ANDROID_VERSION >= "130000" && ANDROID_VERSION < "160000"
+	default MALI_BIFROST_R44P1 if ANDROID_VERSION >= "160000"
 	help
 	  Select the gpu support version.
 
@@ -46,6 +47,9 @@ config MALI_BIFROST_R32P1
 config MALI_BIFROST_R38P1
 	depends on MALI_DDK_VERSION
 	bool "Bifrost r38p1 driver for Android T"
+config MALI_BIFROST_R44P1
+	depends on MALI_DDK_VERSION
+	bool "Bifrost r44p1 driver for Android 16"
 endchoice
 
 if MALI_BIFROST_R19P0_Q
@@ -59,6 +63,9 @@ source "drivers/gpu/arm/bv_r32p1/Kconfig"
 endif
 if MALI_BIFROST_R38P1
 source "drivers/gpu/arm/bv_r38p1/Kconfig"
+endif
+if MALI_BIFROST_R44P1
+source "drivers/gpu/arm/bv_r44p1/Kconfig"
 endif
 
 endmenu
