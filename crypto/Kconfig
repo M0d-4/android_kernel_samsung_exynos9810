@@ -1636,6 +1636,19 @@ config CRYPTO_LZ4
 	help
 	  This is the LZ4 algorithm.
 
+config CRYPTO_LZ4KDR
+	tristate "LZ4KDR compression algorithm"
+	select CRYPTO_ALGAPI
+	select CRYPTO_ACOMP2
+	select LZ4KDR_COMPRESS
+	select LZ4KDR_DECOMPRESS
+	help
+	  LZ4KDR is a speed-tuned derivative of Huawei's LZ4KD, a
+	  zram-oriented LZ4 variant whose on-wire format is kept. It is
+	  built in so that "lz4kdr" is offered by
+	  /sys/block/zram0/comp_algorithm, but it is not the default
+	  compressor -- LZ4 stays the default.
+
 config CRYPTO_LZ4HC
 	tristate "LZ4HC compression algorithm"
 	select CRYPTO_ALGAPI
