@@ -135,6 +135,19 @@ struct scan_control {
 	 * (memcg_low_reclaim) to avert OOM.
 	 */
 	unsigned int memcg_low_reclaim:1;
+
+	/*
+	 * le9uo: the anonymous pages on the current node are below
+	 * vm.anon_min_ratio (hard protection).
+	 */
+	unsigned int anon_below_min:1;
+
+	/*
+	 * le9uo: the clean file pages on the current node are below
+	 * vm.clean_low_ratio / vm.clean_min_ratio.
+	 */
+	unsigned int clean_below_low:1;
+	unsigned int clean_below_min:1;
 	unsigned int memcg_low_skipped:1;
 
 	unsigned int hibernation_mode:1;
@@ -176,6 +189,151 @@ struct scan_control {
 #else
 #define prefetchw_prev_lru_page(_page, _base, _field) do { } while (0)
 #endif
+
+/*
+ * le9uo working set protection (firelzrd v1.15).
+ *
+ * The four knobs are defined in mm/util.c; these are the cached node totals
+ * they resolve to and the write handlers that invalidate them. They live here,
+ * next to prepare_workingset_protection(), their only consumer.
+ */
+
+/*
+ * Cached node totals, in pages. Rebuilt lazily whenever totalram changes (or
+ * a knob is written), because node_page_state() is far too hot to call per
+ * page on the reclaim path.
+ */
+static unsigned long sysctl_anon_min_ratio_kb __read_mostly;
+static unsigned long sysctl_clean_low_ratio_kb __read_mostly;
+static unsigned long sysctl_clean_min_ratio_kb __read_mostly;
+static unsigned long workingset_protection_prev_totalram __read_mostly;
+
+/*
+ * 4.9 adaptation: upstream uses proc_dou8vec_minmax with extra1/extra2 for the
+ * range. Neither the handler nor the SYSCTL_ZERO / SYSCTL_ONE_HUNDRED helpers
+ * exist here, so the 0..100 range is clamped after proc_dointvec() instead.
+ */
+int vm_workingset_protection_update_handler(struct ctl_table *table, int write,
+		void __user *buffer, size_t *lenp, loff_t *ppos)
+{
+	int *data = (int *)table->data;
+	int ret;
+
+	ret = proc_dointvec(table, write, buffer, lenp, ppos);
+	if (ret || !write)
+		return ret;
+
+	if (*data < 0)
+		*data = 0;
+	else if (*data > 100)
+		*data = 100;
+
+	workingset_protection_prev_totalram = 0;
+
+	return 0;
+}
+
+/*
+ * Upstream wires this knob straight to proc_dobool, but this CAF tree has no
+ * proc_dobool at all (no definition, no prototype), and 4.9's intvec sysctls
+ * read and write sizeof(int) -- so the knob is an int here and normalised
+ * back to 0/1 on write. Anything non-zero enables protection.
+ */
+int vm_workingset_protection_bool_handler(struct ctl_table *table, int write,
+		void __user *buffer, size_t *lenp, loff_t *ppos)
+{
+	int *data = (int *)table->data;
+	int ret;
+
+	ret = proc_dointvec(table, write, buffer, lenp, ppos);
+	if (ret || !write)
+		return ret;
+
+	*data = *data ? 1 : 0;
+
+	workingset_protection_prev_totalram = 0;
+
+	return 0;
+}
+
+static void prepare_workingset_protection(pg_data_t *pgdat,
+		struct scan_control *sc)
+{
+	unsigned long node_mem_total;
+	struct sysinfo i;
+
+	if (!sysctl_workingset_protection) {
+		sc->anon_below_min = 0;
+		sc->clean_below_low = 0;
+		sc->clean_below_min = 0;
+		return;
+	}
+
+	if (likely(sysctl_anon_min_ratio ||
+	           sysctl_clean_low_ratio ||
+		   sysctl_clean_min_ratio)) {
+#ifdef CONFIG_NUMA
+		si_meminfo_node(&i, pgdat->node_id);
+#else
+		si_meminfo(&i);
+#endif
+		node_mem_total = i.totalram;
+
+		if (unlikely(workingset_protection_prev_totalram != node_mem_total)) {
+			sysctl_anon_min_ratio_kb  =
+				node_mem_total * sysctl_anon_min_ratio / 100;
+			sysctl_clean_low_ratio_kb =
+				node_mem_total * sysctl_clean_low_ratio / 100;
+			sysctl_clean_min_ratio_kb =
+				node_mem_total * sysctl_clean_min_ratio / 100;
+			workingset_protection_prev_totalram = node_mem_total;
+		}
+	}
+
+	/*
+	 * Check the number of anonymous pages to protect them from
+	 * reclaiming if their amount is below the specified.
+	 */
+	if (sysctl_anon_min_ratio) {
+		unsigned long reclaimable_anon;
+
+		reclaimable_anon =
+			node_page_state(pgdat, NR_ACTIVE_ANON) +
+			node_page_state(pgdat, NR_INACTIVE_ANON) +
+			node_page_state(pgdat, NR_ISOLATED_ANON);
+
+		sc->anon_below_min = reclaimable_anon < sysctl_anon_min_ratio_kb;
+	} else
+		sc->anon_below_min = 0;
+
+	/*
+	 * Check the number of clean file pages to protect them from
+	 * reclaiming if their amount is below the specified.
+	 */
+	if (sysctl_clean_low_ratio || sysctl_clean_min_ratio) {
+		unsigned long reclaimable_file, dirty, clean;
+
+		reclaimable_file =
+			node_page_state(pgdat, NR_ACTIVE_FILE) +
+			node_page_state(pgdat, NR_INACTIVE_FILE) +
+			node_page_state(pgdat, NR_ISOLATED_FILE);
+		dirty = node_page_state(pgdat, NR_FILE_DIRTY);
+		/*
+		 * node_page_state() sum can go out of sync since
+		 * all the values are not read at once.
+		 */
+		if (likely(reclaimable_file > dirty))
+			clean = reclaimable_file - dirty;
+		else
+			clean = 0;
+
+		sc->clean_below_low = clean < sysctl_clean_low_ratio_kb;
+		sc->clean_below_min = clean < sysctl_clean_min_ratio_kb;
+	} else {
+		sc->clean_below_low = 0;
+		sc->clean_below_min = 0;
+	}
+}
 
 /*
  * From 0 .. 100.  Higher means more swappy.
@@ -1024,6 +1182,16 @@ static unsigned long shrink_page_list(struct list_head *page_list,
 			goto cull_mlocked;
 
 		if (!sc->may_unmap && page_mapped(page))
+			goto keep_locked;
+
+		/*
+		 * le9uo: hard protection of the working set. Keep a file page
+		 * when clean file is below vm.clean_min_ratio, and an anon page
+		 * when anon is below vm.anon_min_ratio but clean file is not
+		 * also below its floor.
+		 */
+		if (page_is_file_cache(page) ? sc->clean_below_min :
+				(sc->anon_below_min && !sc->clean_below_min))
 			goto keep_locked;
 
 		/* page_update_gen() tried to promote this page? */
@@ -2516,6 +2684,15 @@ static void get_scan_count(struct lruvec *lruvec, struct mem_cgroup *memcg,
 	}
 
 	/*
+	 * le9uo: force-scan anon if the clean file pages on this node are
+	 * below vm.clean_low_ratio or vm.clean_min_ratio.
+	 */
+	if (sc->clean_below_low || sc->clean_below_min) {
+		scan_balance = SCAN_ANON;
+		goto out;
+	}
+
+	/*
 	 * If there is enough inactive page cache, i.e. if the size of the
 	 * inactive list is greater than that of the active list *and* the
 	 * inactive list actually has some pages to scan on this priority, we
@@ -2650,6 +2827,14 @@ out:
 			/* Look ma, no brain */
 			BUG();
 		}
+
+		/*
+		 * le9uo: hard protection of the working set. Don't reclaim
+		 * anon/file pages when the amount of the same type is below
+		 * the watermark of that type.
+		 */
+		if (file ? sc->clean_below_min : sc->anon_below_min)
+			scan = 0;
 
 		*lru_pages += lruvec_size;
 		nr[lru] = scan;
@@ -4328,6 +4513,12 @@ static int isolate_pages(struct lruvec *lruvec, struct scan_control *sc, int swa
 	 */
 	if (!swappiness)
 		type = LRU_GEN_FILE;
+	else if (sc->clean_below_min)
+		type = LRU_GEN_ANON;
+	else if (sc->anon_below_min)
+		type = LRU_GEN_FILE;
+	else if (sc->clean_below_low)
+		type = LRU_GEN_ANON;
 	else if (min_seq[LRU_GEN_ANON] < min_seq[LRU_GEN_FILE])
 		type = LRU_GEN_ANON;
 	else if (swappiness == 1)
@@ -5407,6 +5598,8 @@ static bool shrink_node(pg_data_t *pgdat, struct scan_control *sc)
 	unsigned long nr_reclaimed, nr_scanned;
 	bool reclaimable = false;
 
+	prepare_workingset_protection(pgdat, sc);
+
 	do {
 		struct mem_cgroup *root = sc->target_mem_cgroup;
 		struct mem_cgroup_reclaim_cookie reclaim = {
@@ -5932,6 +6125,8 @@ unsigned long mem_cgroup_shrink_node(struct mem_cgroup *memcg,
 	 * will pick up pages from other mem cgroup's as well. We hack
 	 * the priority and make it zero.
 	 */
+	prepare_workingset_protection(pgdat, &sc);
+
 	shrink_node_memcg(pgdat, memcg, &sc, &lru_pages);
 
 	trace_mm_vmscan_memcg_softlimit_reclaim_end(sc.nr_reclaimed);
