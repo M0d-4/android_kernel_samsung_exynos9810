@@ -12,56 +12,48 @@
  * registration, and it is the reason LZ4KDR can be offered on 4.9 without
  * touching zram's own structure.
  *
- * The file follows crypto/lz4.c's structure exactly, which is the in-tree
- * precedent for "expose a lib/ compressor to the crypto API on 4.9": a ctx
- * holding the encoder's state buffer, both the old crypto_alg and the newer
- * scomp_alg registered so either call path works, and module_init registering
- * both together.
+ * This tree's crypto/lz4.c registers only the legacy (CRYPTO_ALG_TYPE_COMPRESS)
+ * algorithm: crypto/acompress.c and crypto/scompress.c are present in the
+ * tree but are not built (no CRYPTO_ACOMP2 symbol, no Makefile entry), so
+ * crypto_register_scomp() does not exist at link time.  zram's
+ * crypto_alloc_comp() only needs the legacy algorithm, so that is all this
+ * file registers, mirroring crypto/lz4.c.
  */
 
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/crypto.h>
-#include <linux/vmalloc.h>
+#include <linux/slab.h>
 #include <linux/lz4kdr.h>
-#include <crypto/internal/scompress.h>
 
 struct lz4kdr_ctx {
 	void *state;
 };
 
-static void *lz4kdr_alloc_ctx(struct crypto_scomp *tfm)
-{
-	return kzalloc(lz4kdr_encode_state_bytes_min(), GFP_KERNEL);
-}
-
 static int lz4kdr_init(struct crypto_tfm *tfm)
 {
 	struct lz4kdr_ctx *ctx = crypto_tfm_ctx(tfm);
 
-	ctx->state = lz4kdr_alloc_ctx(NULL);
+	ctx->state = kzalloc(lz4kdr_encode_state_bytes_min(), GFP_KERNEL);
 	if (!ctx->state)
 		return -ENOMEM;
 
 	return 0;
 }
 
-static void lz4kdr_free_ctx(struct crypto_scomp *tfm, void *ctx)
-{
-	kfree(ctx);
-}
-
 static void lz4kdr_exit(struct crypto_tfm *tfm)
 {
 	struct lz4kdr_ctx *ctx = crypto_tfm_ctx(tfm);
 
-	lz4kdr_free_ctx(NULL, ctx->state);
+	kfree(ctx->state);
 }
 
-static int __lz4kdr_compress_crypto(const u8 *src, unsigned int slen,
-				    u8 *dst, unsigned int *dlen, void *ctx)
+static int lz4kdr_compress_crypto(struct crypto_tfm *tfm, const u8 *src,
+				  unsigned int slen, u8 *dst,
+				  unsigned int *dlen)
 {
-	int ret = lz4kdr_encode(ctx, src, dst, slen, *dlen, 0);
+	struct lz4kdr_ctx *ctx = crypto_tfm_ctx(tfm);
+	int ret = lz4kdr_encode(ctx->state, src, dst, slen, *dlen, 0);
 
 	if (ret < 0)
 		return -EINVAL;
@@ -91,24 +83,9 @@ static int __lz4kdr_compress_crypto(const u8 *src, unsigned int slen,
 	return 0;
 }
 
-static int lz4kdr_scompress(struct crypto_scomp *tfm, const u8 *src,
-			    unsigned int slen, u8 *dst, unsigned int *dlen,
-			    void *ctx)
-{
-	return __lz4kdr_compress_crypto(src, slen, dst, dlen, ctx);
-}
-
-static int lz4kdr_compress_crypto(struct crypto_tfm *tfm, const u8 *src,
-				  unsigned int slen, u8 *dst,
-				  unsigned int *dlen)
-{
-	struct lz4kdr_ctx *ctx = crypto_tfm_ctx(tfm);
-
-	return __lz4kdr_compress_crypto(src, slen, dst, dlen, ctx->state);
-}
-
-static int __lz4kdr_decompress_crypto(const u8 *src, unsigned int slen,
-				      u8 *dst, unsigned int *dlen, void *ctx)
+static int lz4kdr_decompress_crypto(struct crypto_tfm *tfm, const u8 *src,
+				    unsigned int slen, u8 *dst,
+				    unsigned int *dlen)
 {
 	int ret = lz4kdr_decode(src, dst, slen, *dlen);
 
@@ -116,20 +93,6 @@ static int __lz4kdr_decompress_crypto(const u8 *src, unsigned int slen,
 		return -EINVAL;
 
 	return 0;
-}
-
-static int lz4kdr_sdecompress(struct crypto_scomp *tfm, const u8 *src,
-			      unsigned int slen, u8 *dst, unsigned int *dlen,
-			      void *ctx)
-{
-	return __lz4kdr_decompress_crypto(src, slen, dst, dlen, NULL);
-}
-
-static int lz4kdr_decompress_crypto(struct crypto_tfm *tfm, const u8 *src,
-				    unsigned int slen, u8 *dst,
-				    unsigned int *dlen)
-{
-	return __lz4kdr_decompress_crypto(src, slen, dst, dlen, NULL);
 }
 
 static struct crypto_alg alg_lz4kdr = {
@@ -145,39 +108,14 @@ static struct crypto_alg alg_lz4kdr = {
 		.coa_decompress	= lz4kdr_decompress_crypto } }
 };
 
-static struct scomp_alg scomp = {
-	.alloc_ctx		= lz4kdr_alloc_ctx,
-	.free_ctx		= lz4kdr_free_ctx,
-	.compress		= lz4kdr_scompress,
-	.decompress		= lz4kdr_sdecompress,
-	.base			= {
-		.cra_name	= "lz4kdr",
-		.cra_driver_name = "lz4kdr-scomp",
-		.cra_module	 = THIS_MODULE,
-	}
-};
-
 static int __init lz4kdr_mod_init(void)
 {
-	int ret;
-
-	ret = crypto_register_alg(&alg_lz4kdr);
-	if (ret)
-		return ret;
-
-	ret = crypto_register_scomp(&scomp);
-	if (ret) {
-		crypto_unregister_alg(&alg_lz4kdr);
-		return ret;
-	}
-
-	return ret;
+	return crypto_register_alg(&alg_lz4kdr);
 }
 
 static void __exit lz4kdr_mod_fini(void)
 {
 	crypto_unregister_alg(&alg_lz4kdr);
-	crypto_unregister_scomp(&scomp);
 }
 
 module_init(lz4kdr_mod_init);
