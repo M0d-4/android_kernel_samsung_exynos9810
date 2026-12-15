@@ -40,6 +40,10 @@ config CRYPTO_ALGAPI
 config CRYPTO_ALGAPI2
 	tristate
 
+config CRYPTO_ACOMP2
+	tristate
+	select CRYPTO_ALGAPI2
+
 config CRYPTO_AEAD
 	tristate
 	select CRYPTO_AEAD2
@@ -1639,6 +1643,7 @@ config CRYPTO_LZ4
 config CRYPTO_LZ4KDR
 	tristate "LZ4KDR compression algorithm"
 	select CRYPTO_ALGAPI
+	select CRYPTO_ACOMP2
 	select LZ4KDR_COMPRESS
 	select LZ4KDR_DECOMPRESS
 	help
