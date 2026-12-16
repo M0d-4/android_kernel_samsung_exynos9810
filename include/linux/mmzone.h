@@ -356,12 +356,15 @@ enum {
  * min_seq behind.
  */
 struct lru_gen_struct {
-	/* the aging increments the youngest generation number */
-	unsigned long max_seq;
+	/*
+	 * the aging increments the youngest generation numbers; anon and file
+	 * are aged independently (Re-swappiness)
+	 */
+	unsigned long max_seq[ANON_AND_FILE];
 	/* the eviction increments the oldest generation numbers */
 	unsigned long min_seq[ANON_AND_FILE];
 	/* the birth time of each generation in jiffies */
-	unsigned long timestamps[MAX_NR_GENS];
+	unsigned long timestamps[ANON_AND_FILE][MAX_NR_GENS];
 	/* the multi-gen LRU lists */
 	struct list_head lists[MAX_NR_GENS][ANON_AND_FILE][MAX_NR_ZONES];
 	/* the sizes of the above lists */
@@ -396,27 +399,29 @@ enum {
 #define NR_BLOOM_FILTERS	2
 
 struct lru_gen_mm_state {
-	/* set to max_seq after each iteration */
-	unsigned long seq;
+	/* set to max_seq[] after each iteration */
+	unsigned long seq[ANON_AND_FILE];
 	/* where the current iteration starts (inclusive) */
-	struct list_head *head;
+	struct list_head *head[ANON_AND_FILE];
 	/* where the last iteration ends (exclusive) */
-	struct list_head *tail;
+	struct list_head *tail[ANON_AND_FILE];
 	/* to wait for the last page table walker to finish */
 	wait_queue_head_t wait;
 	/* Bloom filters flip after each iteration */
 	unsigned long *filters[NR_BLOOM_FILTERS];
 	/* the mm stats for debugging */
 	unsigned long stats[NR_HIST_GENS][NR_MM_STATS];
-	/* the number of concurrent page table walkers */
-	int nr_walkers;
+	/* the number of concurrent page table walkers, per aged type */
+	int nr_walkers[ANON_AND_FILE];
 };
 
 struct lru_gen_mm_walk {
 	/* the lruvec under reclaim */
 	struct lruvec *lruvec;
-	/* unstable max_seq from lru_gen_struct */
+	/* unstable max_seq[aging_type] from lru_gen_struct */
 	unsigned long max_seq;
+	/* which type (LRU_GEN_ANON or LRU_GEN_FILE) is being aged */
+	int aging_type;
 	/* the next address within an mm to scan */
 	unsigned long next_addr;
 	/* to batch page table entries */
