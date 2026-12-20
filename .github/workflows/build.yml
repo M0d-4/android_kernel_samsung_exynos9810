@@ -116,17 +116,19 @@ jobs:
           key: ccache-${{ matrix.device }}-${{ github.sha }}
           restore-keys: ccache-${{ matrix.device }}-
 
-      - name: Host tool fixes for a 4.9 tree on a modern host
-        run: |
-          # gcc >= 10 defaults to -fno-common: dtc's lexer defines yylloc twice
-          for f in scripts/dtc/dtc-lexer.lex.c_shipped scripts/dtc/dtc-lexer.l; do
-            [ -f "$f" ] && sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/' "$f" || true
-          done
-
       - name: Configure
         run: |
           export PATH="/usr/lib/ccache:$PATH"
-          MAKE_ARGS="O=out ARCH=${ARCH} CC=clang KCFLAGS=-gdwarf-4 CLANG_TRIPLE=${CLANG_TRIPLE} CROSS_COMPILE=${CROSS_COMPILE}"
+          # The top Makefile adds -no-integrated-as, which hands the assembly to
+          # GNU as; binutils does not know -mcpu=exynos-m3. Use clang's own
+          # assembler: wrapper that drops that flag (clang resolves to ccache).
+          sudo tee /usr/local/bin/kclang >/dev/null <<'EOF'
+          #!/bin/bash
+          args=(); for a in "$@"; do [ "$a" = "-no-integrated-as" ] || args+=("$a"); done
+          exec clang "${args[@]}"
+          EOF
+          sudo chmod +x /usr/local/bin/kclang
+          MAKE_ARGS="O=out ARCH=${ARCH} CC=kclang LD=ld.lld KCFLAGS=-gdwarf-4 CLANG_TRIPLE=${CLANG_TRIPLE} CROSS_COMPILE=${CROSS_COMPILE}"
           echo "MAKE_ARGS=${MAKE_ARGS}" >> "$GITHUB_ENV"
           # duhan layering (same as apollo.sh): common base + device + region + apollo
           CFG=arch/arm64/configs
