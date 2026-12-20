@@ -19,13 +19,34 @@ extern unsigned int sysctl_sched_min_granularity;
 extern unsigned int sysctl_sched_wakeup_granularity;
 extern unsigned int sysctl_sched_child_runs_first;
 extern unsigned int sysctl_sched_sync_hint_enable;
+#ifdef CONFIG_SCHED_EAS_EM
+extern unsigned int sysctl_sched_eas_em;
+#endif
 extern unsigned int sysctl_sched_cstate_aware;
 #ifdef CONFIG_SCHED_WALT
 extern unsigned int sysctl_sched_use_walt_cpu_util;
 extern unsigned int sysctl_sched_use_walt_task_util;
 extern unsigned int sysctl_sched_walt_init_task_load_pct;
 extern unsigned int sysctl_sched_walt_cpu_high_irqload;
+
 #endif
+
+#ifdef CONFIG_SCHED_BORE
+extern unsigned int sysctl_sched_bore;
+extern unsigned int sysctl_sched_burst_penalty_offset;
+extern unsigned int sysctl_sched_burst_penalty_scale;
+extern unsigned int sysctl_sched_burst_smoothness;
+extern unsigned int sysctl_sched_burst_inherit_type;
+
+extern int sched_bore_update_handler(struct ctl_table *table, int write,
+				     void __user *buffer, size_t *lenp,
+				     loff_t *ppos);
+extern int sched_burst_inherit_type_update_handler(struct ctl_table *table,
+						   int write,
+						   void __user *buffer,
+						   size_t *lenp, loff_t *ppos);
+
+#endif /* CONFIG_SCHED_BORE */
 
 enum sched_tunable_scaling {
 	SCHED_TUNABLESCALING_NONE,

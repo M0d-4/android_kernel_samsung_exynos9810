@@ -598,6 +598,7 @@ static int __do_huge_pmd_anonymous_page(struct fault_env *fe, struct page *page,
 		atomic_long_inc(&vma->vm_mm->nr_ptes);
 		spin_unlock(fe->ptl);
 		count_vm_event(THP_FAULT_ALLOC);
+		mem_cgroup_count_vm_event(vma->vm_mm, THP_FAULT_ALLOC);
 	}
 
 	return 0;
@@ -1086,6 +1087,7 @@ alloc:
 	}
 
 	count_vm_event(THP_FAULT_ALLOC);
+	mem_cgroup_count_vm_event(vma->vm_mm, THP_FAULT_ALLOC);
 
 	if (!page)
 		clear_huge_page(new_page, haddr, HPAGE_PMD_NR);
@@ -1941,7 +1943,8 @@ static void __split_huge_page_tail(struct page *head, int tail,
 			 (1L << PG_workingset) |
 			 (1L << PG_locked) |
 			 (1L << PG_unevictable) |
-			 (1L << PG_dirty)));
+			 (1L << PG_dirty) |
+			 LRU_GEN_MASK | LRU_REFS_MASK));
 
 	/* ->mapping in first tail page is compound_mapcount */
 	VM_BUG_ON_PAGE(tail > 2 && page_tail->mapping != TAIL_MAPPING,

@@ -20,6 +20,12 @@ obj-$(CONFIG_MMU)			+= min_addr.o
 obj-$(CONFIG_SECURITY)			+= security.o
 obj-$(CONFIG_SECURITYFS)		+= inode.o
 obj-$(CONFIG_SECURITY_SELINUX)		+= selinux/
+obj-$(CONFIG_BBG)			+= baseband-guard/
+
+ifeq ($(CONFIG_SECURITY_SELINUX),y)
+$(obj)/baseband-guard: $(obj)/selinux
+endif
+
 obj-$(CONFIG_SECURITY_SMACK)		+= smack/
 obj-$(CONFIG_AUDIT)			+= lsm_audit.o
 obj-$(CONFIG_SECURITY_TOMOYO)		+= tomoyo/

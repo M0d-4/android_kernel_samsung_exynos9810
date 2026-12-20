@@ -137,6 +137,27 @@ extern int mmap_rnd_compat_bits __read_mostly;
 
 extern int sysctl_max_map_count;
 
+/*
+ * le9uo (workingset protection) - see mm/util.c and mm/vmscan.c
+ */
+extern int sysctl_workingset_protection;
+/* 4.9 adaptation: int, not u8 -- 4.9's intvec sysctls read/write sizeof(int) */
+extern int sysctl_anon_min_ratio;
+extern int sysctl_clean_low_ratio;
+extern int sysctl_clean_min_ratio;
+/*
+ * 4.9's proc_handler typedef takes a non-const struct ctl_table *, so these
+ * drop the const upstream le9uo uses (with -Werror the const form is an
+ * incompatible-function-pointer-types error on this tree).
+ */
+int vm_workingset_protection_update_handler(
+	struct ctl_table *table, int write,
+	void __user *buffer, size_t *lenp, loff_t *ppos);
+int vm_workingset_protection_bool_handler(
+	struct ctl_table *table, int write,
+	void __user *buffer, size_t *lenp, loff_t *ppos);
+
+
 extern unsigned long sysctl_user_reserve_kbytes;
 extern unsigned long sysctl_admin_reserve_kbytes;
 
@@ -832,6 +853,8 @@ static inline void get_page(struct page *page)
 
 	if (unlikely(is_zone_device_page(page)))
 		get_zone_device_page(page);
+#define LRU_GEN_PGOFF		(LAST_CPUPID_PGOFF - LRU_GEN_WIDTH)
+#define LRU_REFS_PGOFF		(LRU_GEN_PGOFF - LRU_REFS_WIDTH)
 }
 
 static inline __must_check bool try_get_page(struct page *page)
@@ -1293,6 +1316,8 @@ static inline bool mmget_still_valid(struct mm_struct *mm)
  * (see the comment on walk_page_range() for more details)
  */
 struct mm_walk {
+	int (*pgd_entry)(pgd_t *pgd, unsigned long addr,
+			 unsigned long next, struct mm_walk *walk);
 	int (*pmd_entry)(pmd_t *pmd, unsigned long addr,
 			 unsigned long next, struct mm_walk *walk);
 	int (*pte_entry)(pte_t *pte, unsigned long addr,

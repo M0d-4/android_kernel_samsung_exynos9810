@@ -329,3 +329,38 @@ config	BOEFFLA_WL_BLOCKER
 	bool "Boeffla generic wakelock blocker driver"
 	depends on PM
 	default n
+
+config ENERGY_MODEL
+	bool "Energy Model for CPUs"
+	depends on SMP
+	depends on CPU_FREQ
+	default y
+	help
+	  Several subsystems (thermal and/or the task scheduler for example)
+	  can leverage information about the energy consumed by CPUs to make
+	  smarter decisions. This option enables the framework from which
+	  subsystems can access the energy models.
+
+	  This is a backport of the mainline (v5.0) Energy Model framework
+	  to 4.9. On Exynos 9810 it is populated from the sched-energy-costs
+	  tables of the device tree (the ones EHMP / the legacy energy
+	  aware scheduler already use).
+
+	  If in doubt, say N.
+
+config SCHED_EAS_EM
+	bool "Mainline-style Energy Aware Scheduling wake-up placement"
+	depends on ENERGY_MODEL && SCHED_EHMP && SMP
+	default y
+	help
+	  Adds find_energy_efficient_cpu() (the android-mainline / v5.x EAS
+	  wake-up algorithm) in front of the Exynos EHMP wake-up path:
+	  per performance-domain energy estimation from the Energy Model and
+	  schedutil utilization (ENERGY_UTIL / FREQUENCY_UTIL).
+	  Performance domains live in the root domain and the over-utilization
+	  flag (rd->overutilized) is the one EHMP already maintains. Needs
+	  schedutil as cpufreq governor on every CPU and an asymmetric CPU
+	  capacity topology; otherwise EHMP handles the wake-up as before.
+
+	  Enabled at runtime by default; to fall back to plain EHMP:
+	      echo 0 > /proc/sys/kernel/sched_eas_em

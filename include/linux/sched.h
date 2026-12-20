@@ -1711,6 +1711,15 @@ struct tlbflush_unmap_batch {
 	bool writable;
 };
 
+#ifdef CONFIG_SCHED_BORE
+struct bore_ctx {
+	u64 burst_time;
+	u16 prev_penalty;
+	u16 curr_penalty;
+	u16 penalty;
+};
+#endif
+
 struct task_struct {
 #ifdef CONFIG_THREAD_INFO_IN_TASK
 	/*
@@ -1743,6 +1752,9 @@ struct task_struct {
 	unsigned int rt_priority;
 	const struct sched_class *sched_class;
 	struct sched_entity se;
+#ifdef CONFIG_SCHED_BORE
+	struct bore_ctx bore;
+#endif
 	struct sched_rt_entity rt;
 #ifdef CONFIG_SCHED_USE_FLUID_RT
 	int victim_flag;
@@ -1835,6 +1847,10 @@ struct task_struct {
 #ifndef CONFIG_SLOB
 	unsigned memcg_kmem_skip_account:1;
 #endif
+#endif
+#ifdef CONFIG_LRU_GEN
+	/* whether the LRU algorithm may apply to this access */
+	unsigned			in_lru_fault:1;
 #endif
 #ifdef CONFIG_COMPAT_BRK
 	unsigned brk_randomized:1;
@@ -2237,6 +2253,9 @@ struct task_struct {
 #ifdef CONFIG_THREAD_INFO_IN_TASK
 	/* A live task holds one reference. */
 	atomic_t stack_refcount;
+#endif
+#ifdef CONFIG_ANDROID_SIMPLE_LMK
+	struct task_struct		*simple_lmk_next;
 #endif
 /* CPU-specific state of this task */
 	struct thread_struct thread;

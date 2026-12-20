@@ -22,6 +22,7 @@ obj-y += core.o fair.o
 endif
 obj-y += loadavg.o clock.o cputime.o
 obj-y += idle_task.o rt.o deadline.o stop_task.o
+obj-$(CONFIG_SCHED_BORE) += bore.o
 obj-y += wait.o swait.o completion.o idle.o
 obj-$(CONFIG_SMP) += cpupri.o cpudeadline.o energy.o
 obj-$(CONFIG_SCHED_EHMP) += ehmp.o

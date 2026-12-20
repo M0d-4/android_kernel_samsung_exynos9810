@@ -483,7 +483,7 @@ config TCP_CONG_BIC
 
 config TCP_CONG_CUBIC
 	tristate "CUBIC TCP"
-	default y
+	default m
 	---help---
 	This is version 2.0 of BIC-TCP which uses a cubic growth function
 	among other techniques.
@@ -698,9 +698,33 @@ config TCP_CONG_BALIA
 	Multipath TCP Balanced Linked Adaptation Congestion Control
 	To enable it, just put 'balia' in tcp_congestion_control
 
+config TCP_CONG_BBRPLUS
+        bool "BBRPLUS TCP"
+        default y
+        ---help---
+
+        BBRplus is an enhanced version of BBR (Bottleneck Bandwidth and RTT).
+        Originally introduced by dog250 & cx9208.
+        Same as BBR, it requires the fq ("Fair Queue") pacing packet scheduler.
+
+config TCP_CONG_BBR3
+	tristate "BBRv3 TCP"
+	default n
+	---help---
+
+	BBRv3 (Bottleneck Bandwidth and RTT version 3) TCP congestion control is a
+	model-based congestion control algorithm that aims to maximize
+	network utilization, keep queues and retransmit rates low, and to be
+	able to coexist with Reno/CUBIC in common scenarios. It builds an
+	explicit model of the network path. It tolerates a targeted degree
+	of random packet loss and delay. It can operate over LAN, WAN,
+	cellular, wifi, or cable modem links, and can use shallow-threshold
+	ECN signals. It requires pacing, using either TCP internal
+	pacing or the fq ("Fair Queue") pacing packet scheduler.
+
 choice
 	prompt "Default TCP congestion control"
-	default DEFAULT_CUBIC
+	default DEFAULT_BBRPLUS
 	help
 	  Select the TCP congestion control that will be used by default
 	  for all connections.
@@ -747,6 +771,12 @@ choice
 	config DEFAULT_BALIA
 		bool "Balia" if TCP_CONG_BALIA=y
 
+        config DEFAULT_BBRPLUS
+                bool "BBRPLUS" if TCP_CONG_BBRPLUS=y
+
+	config DEFAULT_BBR3
+		bool "BBR3" if TCP_CONG_BBR3=y
+
 	config DEFAULT_RENO
 		bool "Reno"
 endchoice
@@ -775,7 +805,9 @@ config DEFAULT_TCP_CONG
 	default "dctcp" if DEFAULT_DCTCP
 	default "cdg" if DEFAULT_CDG
 	default "bbr" if DEFAULT_BBR
-	default "cubic"
+	default "bbr3" if DEFAULT_BBR3
+        default "bbrplus" if DEFAULT_BBRPLUS
+	default "bbrplus"
 
 config TCP_MD5SIG
 	bool "TCP: MD5 Signature Option support (RFC2385)"
