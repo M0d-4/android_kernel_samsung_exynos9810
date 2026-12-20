@@ -12,6 +12,10 @@ on:
           - star2lte
           - starlte
           - crownlte
+      ksu:
+        description: "Enable KernelSU-Next (with the KPROBES/KRETPROBES/FTRACE_SYSCALLS it hooks through)"
+        type: boolean
+        default: true
       release:
         description: "Publish a GitHub release"
         type: boolean
@@ -89,6 +93,7 @@ jobs:
       DEFCONFIG: ${{ matrix.defconfig }}
       MARKETING: ${{ matrix.marketing }}
       MODELS: ${{ matrix.models }}
+      KSU: ${{ inputs.ksu && 'on' || 'off' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -126,7 +131,18 @@ jobs:
           # duhan layering (same as apollo.sh): common base + device + region + apollo
           CFG=arch/arm64/configs
           cat ${CFG}/exynos9810_defconfig ${CFG}/${DEFCONFIG} ${CFG}/eur_defconfig ${CFG}/apollo_defconfig > ${CFG}/tmp_defconfig
+          if [ "${KSU}" = "off" ]; then
+            # KernelSU-Next and the kprobes it hooks through (later lines win)
+            cat >> ${CFG}/tmp_defconfig <<'EOF'
+          # CONFIG_KSU is not set
+          # CONFIG_KPROBES is not set
+          # CONFIG_KRETPROBES is not set
+          # CONFIG_FTRACE_SYSCALLS is not set
+          # CONFIG_FTRACE is not set
+          EOF
+          fi
           make ${MAKE_ARGS} tmp_defconfig
+          grep -E '^(# )?CONFIG_(KSU|KPROBES|MALI_BIFROST_R47P0)[ =]' out/.config
 
       - name: Build Image (kernel only, no dtb/dtbo)
         run: |
@@ -215,6 +231,7 @@ jobs:
         id: notes
         env:
           SUFFIX: ${{ needs.prepare.outputs.suffix }}
+          KSU: ${{ inputs.ksu && 'enabled' || 'disabled' }}
         run: |
           set -e
           DATE="$(date -u +%Y%m%d)"
@@ -241,6 +258,8 @@ jobs:
             echo
             echo "- Source: \`${GITHUB_SHA}\`"
             echo "- Features: Simple LMK, BORE scheduler, ADIOS I/O scheduler (default), NTSYNC, multi-gen LRU (on by default), LZ4, BBRv3 (default TCP congestion control)"
+            echo "- KernelSU-Next: ${KSU}"
+            echo "- GPU driver: Mali Bifrost r47p0"
             echo "- Power/thermal: iowait frequency boost off by default, runtime debug checks off"
             echo
             echo "SHA256:"
