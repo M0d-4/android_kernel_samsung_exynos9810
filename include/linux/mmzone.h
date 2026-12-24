@@ -891,6 +891,17 @@ typedef struct pglist_data {
 	wait_queue_head_t pfmemalloc_wait;
 	struct task_struct *kswapd;	/* Protected by
 					   mem_hotplug_begin/end() */
+	/*
+	 * kcompressd: compresses anonymous pages for zram swap on behalf of
+	 * kswapd. Pages wait here locked, with an extra reference.
+	 */
+#define KCOMPRESS_FIFO_SIZE	256
+	wait_queue_head_t kcompressd_wait;
+	struct task_struct *kcompressd;
+	spinlock_t kcompress_lock;
+	unsigned int kcompress_head;
+	unsigned int kcompress_len;
+	struct page *kcompress_q[KCOMPRESS_FIFO_SIZE];
 	int kswapd_order;
 	enum zone_type kswapd_classzone_idx;
 

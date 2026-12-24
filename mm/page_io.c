@@ -15,6 +15,7 @@
 #include <linux/gfp.h>
 #include <linux/pagemap.h>
 #include <linux/swap.h>
+#include <linux/kthread.h>
 #include <linux/bio.h>
 #include <linux/swapops.h>
 #include <linux/buffer_head.h>
@@ -235,6 +236,131 @@ bad_bmap:
  * We may have stale swap cache pages in memory: notice
  * them here and get rid of the unnecessary final write.
  */
+/*
+ * Maximum number of pages queued for kcompressd (vm.kcompressd).
+ * 0 turns it off and kswapd compresses synchronously again.
+ */
+int vm_kcompressd __read_mostly = 24;
+
+/* Write one queued page. Called with the page locked and a reference held. */
+static void kcompressd_swapout(struct page *page)
+{
+	struct writeback_control wbc = {
+		.sync_mode = WB_SYNC_NONE,
+		.nr_to_write = SWAP_CLUSTER_MAX,
+		.range_start = 0,
+		.range_end = LLONG_MAX,
+		.for_reclaim = 1,
+	};
+
+	if (frontswap_store(page) == 0) {
+		set_page_writeback(page);
+		unlock_page(page);
+		end_page_writeback(page);
+	} else {
+		__swap_writepage(page, &wbc, end_swap_bio_write); /* unlocks */
+	}
+	put_page(page);
+}
+
+/* Remove the oldest queued page. Caller holds kcompress_lock. */
+static struct page *kcompressd_pop(pg_data_t *pgdat)
+{
+	struct page *page;
+
+	if (!pgdat->kcompress_len)
+		return NULL;
+
+	page = pgdat->kcompress_q[pgdat->kcompress_head];
+	pgdat->kcompress_head = (pgdat->kcompress_head + 1) % KCOMPRESS_FIFO_SIZE;
+	pgdat->kcompress_len--;
+	return page;
+}
+
+/*
+ * Hand a locked swap-cache page to kcompressd. Returns false if the caller
+ * must write it itself.
+ */
+static bool kcompressd_store(struct page *page)
+{
+	pg_data_t *pgdat = NODE_DATA(numa_node_id());
+	int depth = READ_ONCE(vm_kcompressd);
+	struct swap_info_struct *sis;
+	struct page *oldest = NULL;
+	unsigned int tail;
+
+	/* only kswapd offloads; direct reclaim stays synchronous */
+	if (!current_is_kswapd() || depth <= 0 || !pgdat->kcompressd)
+		return false;
+
+	if (!PageAnon(page))
+		return false;
+
+	/*
+	 * Only RAM-backed block devices with ->rw_page (zram): that is where
+	 * the write is CPU-bound compression worth moving off kswapd.
+	 */
+	sis = page_swap_info(page);
+	if ((sis->flags & SWP_FILE) || !sis->bdev ||
+	    !sis->bdev->bd_disk->fops->rw_page)
+		return false;
+
+	get_page(page);
+
+	spin_lock(&pgdat->kcompress_lock);
+	/* queue full: take the oldest out so pages are written in order */
+	if (pgdat->kcompress_len >= min(depth, KCOMPRESS_FIFO_SIZE))
+		oldest = kcompressd_pop(pgdat);
+	if (pgdat->kcompress_len >= KCOMPRESS_FIFO_SIZE) {
+		spin_unlock(&pgdat->kcompress_lock);
+		put_page(page);
+		return false;
+	}
+	tail = (pgdat->kcompress_head + pgdat->kcompress_len) % KCOMPRESS_FIFO_SIZE;
+	pgdat->kcompress_q[tail] = page;
+	pgdat->kcompress_len++;
+	spin_unlock(&pgdat->kcompress_lock);
+
+	wake_up_interruptible(&pgdat->kcompressd_wait);
+
+	if (oldest)
+		kcompressd_swapout(oldest);
+
+	return true;
+}
+
+static void kcompressd_drain(pg_data_t *pgdat)
+{
+	struct page *page;
+
+	for (;;) {
+		spin_lock(&pgdat->kcompress_lock);
+		page = kcompressd_pop(pgdat);
+		spin_unlock(&pgdat->kcompress_lock);
+		if (!page)
+			break;
+		kcompressd_swapout(page);
+		cond_resched();
+	}
+}
+
+int kcompressd(void *p)
+{
+	pg_data_t *pgdat = p;
+
+	current->flags |= PF_MEMALLOC | PF_KSWAPD;
+
+	while (!kthread_should_stop()) {
+		wait_event_interruptible(pgdat->kcompressd_wait,
+					 READ_ONCE(pgdat->kcompress_len) ||
+					 kthread_should_stop());
+		kcompressd_drain(pgdat);
+	}
+	/* never leave locked pages behind */
+	kcompressd_drain(pgdat);
+	return 0;
+}
+
 int swap_writepage(struct page *page, struct writeback_control *wbc)
 {
 	int ret = 0;
@@ -243,6 +369,8 @@ int swap_writepage(struct page *page, struct writeback_control *wbc)
 		unlock_page(page);
 		goto out;
 	}
+	if (kcompressd_store(page))
+		goto out;
 	if (frontswap_store(page) == 0) {
 		set_page_writeback(page);
 		unlock_page(page);

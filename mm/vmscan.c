@@ -6859,6 +6859,22 @@ int kswapd_run(int nid)
 		ret = PTR_ERR(pgdat->kswapd);
 		pgdat->kswapd = NULL;
 	}
+
+#ifdef CONFIG_SWAP
+	if (!ret && !pgdat->kcompressd) {
+		struct task_struct *t;
+
+		t = kthread_create_on_node(kcompressd, pgdat, nid,
+					   "kcompressd%d", nid);
+		/* on failure kswapd simply keeps compressing itself */
+		if (IS_ERR(t)) {
+			pr_err("Failed to start kcompressd on node %d\n", nid);
+		} else {
+			pgdat->kcompressd = t;
+			wake_up_process(t);
+		}
+	}
+#endif
 	return ret;
 }
 
@@ -6874,6 +6890,12 @@ void kswapd_stop(int nid)
 		kthread_stop(kswapd);
 		NODE_DATA(nid)->kswapd = NULL;
 	}
+#ifdef CONFIG_SWAP
+	if (NODE_DATA(nid)->kcompressd) {
+		kthread_stop(NODE_DATA(nid)->kcompressd);
+		NODE_DATA(nid)->kcompressd = NULL;
+	}
+#endif
 }
 
 static int __init kswapd_init(void)
